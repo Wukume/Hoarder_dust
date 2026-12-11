@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets: the model token lives only in the GIGACHAT_TOKEN env variable
+.env
+*.token
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
