@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 venv/
 
-# Secrets: the model token lives only in the GIGACHAT_TOKEN env variable
+# Secrets live only in .env (GIGACHAT_* variables)
 .env
 *.token
 
