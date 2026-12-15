@@ -1,4 +1,4 @@
-"""Tests for text list parsing and duplicate grouping (FR-03 integration)."""
+"""Тесты разбора текстовых списков и группировки дублей (FR-03)."""
 import sys
 import tempfile
 import unittest
@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from text_input import (  # noqa: E402
+    canonical_key,
     find_text_files,
     group_duplicates,
     group_items,
@@ -25,9 +26,25 @@ class TextInputTest(unittest.TestCase):
     def test_group_items_and_duplicates(self):
         items = ["Отвёртка", "отвёртка ", "Кружка белая", "Белая кружка"]
         groups = group_items(items)
-        self.assertEqual(list(groups), ["отвёртка", "кружка белая", "белая кружка"])
+        self.assertEqual(list(groups), ["отвёртка", "белая кружка"])
         self.assertEqual(groups["отвёртка"], [0, 1])
-        self.assertEqual(group_duplicates(items), {"отвёртка": [0, 1]})
+        self.assertEqual(groups["белая кружка"], [2, 3])
+        self.assertEqual(group_duplicates(items), {"отвёртка": [0, 1], "белая кружка": [2, 3]})
+
+    def test_canonical_key_ignores_word_order_and_punctuation(self):
+        self.assertEqual(canonical_key("  Кружка, белая! "), "белая кружка")
+        self.assertEqual(canonical_key("Белая кружка"), "белая кружка")
+        self.assertEqual(
+            group_duplicates(["Старый синий свитер", "старый свитер синий "]),
+            {"свитер синий старый": [0, 1]},
+        )
+
+    def test_canonical_key_keeps_yo_and_has_no_false_groups(self):
+        self.assertIn("ё", canonical_key("Отвёртка"))
+        self.assertEqual(canonical_key("Отвёртка"), "отвёртка")
+        self.assertEqual(group_duplicates(["Отвёртка", "отвертка"]), {})
+        self.assertEqual(group_duplicates(["Кружка белая", "Кружка синяя"]), {})
+        self.assertEqual(group_duplicates(["Кружка белая", "Белая тарелка"]), {})
 
     def test_test_input_list_has_expected_groups(self):
         items = read_items_file(ROOT / "test_input" / "list.txt")
@@ -35,7 +52,7 @@ class TextInputTest(unittest.TestCase):
         groups = group_items(items)
         self.assertEqual(len(groups), 8)
         duplicates = group_duplicates(items)
-        self.assertEqual(set(duplicates), {"отвёртка", "стеклянная банка", "старая футболка"})
+        self.assertEqual(set(duplicates), {"отвёртка", "банка стеклянная", "старая футболка"})
         self.assertEqual([len(v) for v in duplicates.values()], [2, 2, 2])
 
     def test_read_items_ignores_comments_and_blank_lines(self):

@@ -1,7 +1,7 @@
-"""Tests for GigaChat photo recognition and ai_log protocol (FR-02).
+"""Тесты распознавания фото через GigaChat и протокола ai_log (FR-02).
 
-All GigaChat calls are mocked: no network or real token is needed.
-Run: python -m unittest discover -s tests -v
+Все вызовы GigaChat замоканы: сеть и настоящий токен не нужны.
+Запуск: python -m unittest discover -s tests -v
 """
 import json
 import os
@@ -36,7 +36,7 @@ def make_photo(tmp: Path, name: str = "photo.png") -> Path:
 def model_json(**overrides) -> str:
     data = {
         "item": "отвёртка",
-        "quantity": 1,
+        "quantity": "один",
         "label_text": None,
         "category": "tools",
         "confidence": 0.92,
@@ -124,6 +124,11 @@ class HelperTest(unittest.TestCase):
         self.assertIsNone(parsed2["item"])
         self.assertEqual(parsed2["category"], "unknown")
 
+    def test_parse_model_response_quantity_scale(self):
+        for value in pr.QUANTITY_VALUES:
+            parsed = pr.parse_model_response(model_json(quantity=value), ("tools",))
+            self.assertEqual(parsed["quantity"], value)
+
     def test_parse_model_response_rejects_bad_answers(self):
         with self.assertRaises(ValueError):
             pr.parse_model_response("not json", ("tools",))
@@ -132,7 +137,9 @@ class HelperTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pr.parse_model_response(model_json(confidence=1.5), ("tools",))
         with self.assertRaises(ValueError):
-            pr.parse_model_response(model_json(quantity=-1), ("tools",))
+            pr.parse_model_response(model_json(quantity="5"), ("tools",))
+        with self.assertRaises(ValueError):
+            pr.parse_model_response(model_json(quantity=1), ("tools",))
 
     def test_run_with_timeout(self):
         self.assertEqual(pr.run_with_timeout(lambda: 42, 1), 42)
@@ -165,7 +172,7 @@ class PhotoRecognizerTest(unittest.TestCase):
         self.assertEqual(result["source"], "ai")
         self.assertAlmostEqual(result["confidence"], 0.92)
         self.assertEqual(result["item"], "отвёртка")
-        self.assertEqual(result["quantity"], 1)
+        self.assertEqual(result["quantity"], "один")
         self.assertEqual(client.uploaded, [("photo_1.png", "image/png", "general")])
         self.assertEqual(client.deleted, ["file-123"])
         payload = client.chats[0]
@@ -201,7 +208,7 @@ class PhotoRecognizerTest(unittest.TestCase):
         result = rec.recognize_photo(self.photo)
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["source"], "error")
-        self.assertIsNone(result["confidence"])
+        self.assertEqual(result["confidence"], 0.0)
         self.assertIn("API is down", result["error"])
         self.assertEqual(len(self.read_log()), 1)
 
@@ -220,7 +227,7 @@ class PhotoRecognizerTest(unittest.TestCase):
             result = rec.recognize_photo(self.photo)
         self.assertEqual(result["status"], "timeout")
         self.assertEqual(result["source"], "timeout")
-        self.assertIsNone(result["confidence"])
+        self.assertEqual(result["confidence"], 0.0)
         self.assertEqual(self.read_log()[0]["status"], "timeout")
 
     def test_missing_credentials_is_graceful(self):
@@ -231,8 +238,21 @@ class PhotoRecognizerTest(unittest.TestCase):
             result = rec.recognize_photo(self.photo)
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["source"], "error")
-        self.assertIsNone(result["confidence"])
+        self.assertEqual(result["confidence"], 0.0)
         self.assertEqual(len(self.read_log()), 1)
+
+    def test_gigachat_token_env_enables_recognition(self):
+        rec = pr.PhotoRecognizer(self.config, log_path=self.log)
+        with mock.patch.dict(os.environ, {"GIGACHAT_TOKEN": "test-key"}, clear=True):
+            self.assertIsNone(rec.unavailable_reason())
+
+    def test_gigachat_token_is_passed_as_credentials(self):
+        rec = pr.PhotoRecognizer(self.config, log_path=self.log)
+        with mock.patch.dict(os.environ, {"GIGACHAT_TOKEN": "test-key"}, clear=True):
+            with mock.patch("gigachat.GigaChat") as giga_cls:
+                rec._get_client()
+        giga_cls.assert_called_once()
+        self.assertEqual(giga_cls.call_args.kwargs["credentials"], "test-key")
 
     def test_log_is_append_only_and_records_have_required_fields(self):
         client = FakeClient(content=model_json())

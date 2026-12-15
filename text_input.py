@@ -1,8 +1,10 @@
-"""Text input parsing and duplicate grouping (prototype FR-03).
+"""Разбор текстового ввода и группировка дублей (FR-03).
 
-Used by the day-6 end-to-end pipeline: read ``.txt`` lists with one item per
-line, normalize names and group exact duplicates without a neural network.
-Lines starting with ``#`` and blank lines are ignored.
+Используется в сквозном пайплайне дня 6: читает списки ``.txt`` (по одному
+предмету на строку), нормализует названия и группирует дубли кодом, без
+нейросети. Строки, начинающиеся с ``#``, и пустые строки игнорируются.
+Дубли определяются по каноническому ключу: регистр, пунктуация и порядок
+слов не важны, буква ``ё`` сохраняется.
 """
 import re
 from pathlib import Path
@@ -19,11 +21,24 @@ def normalize_text(text: str) -> str:
     return text.strip()
 
 
+_KEY_TOKEN_RE = re.compile(r"[а-яёa-z0-9]+")
+
+
+def canonical_key(text: str) -> str:
+    """Канонический ключ названия: слова в нижнем регистре, отсортированные по алфавиту.
+
+    Порядок слов, регистр, пунктуация и лишние пробелы не влияют на ключ;
+    буква ``ё`` сохраняется как есть.
+    """
+    tokens = _KEY_TOKEN_RE.findall(str(text).lower())
+    return " ".join(sorted(tokens))
+
+
 def group_items(items: Iterable[str]) -> Dict[str, List[int]]:
-    """Group all items by normalized name, including unique ones."""
+    """Сгруппировать все вещи по каноническому ключу, включая уникальные."""
     normalized_map: Dict[str, List[int]] = {}
     for idx, item in enumerate(items):
-        norm_item = normalize_text(str(item))
+        norm_item = canonical_key(str(item))
         if not norm_item:
             continue
         normalized_map.setdefault(norm_item, []).append(idx)
@@ -40,7 +55,7 @@ def group_duplicates(items: Iterable[str]) -> Dict[str, List[int]]:
 
 
 def read_items_file(path: Path) -> List[str]:
-    """Read one text list: one item per line, ``#`` comments ignored."""
+    """Прочитать один текстовый список: по предмету на строку, строки ``#`` игнорируются."""
     lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
     items: List[str] = []
     for line in lines:
@@ -52,7 +67,7 @@ def read_items_file(path: Path) -> List[str]:
 
 
 def find_text_files(input_dir: Path) -> List[Path]:
-    """Return ``.txt`` files in ``input_dir`` sorted by filename."""
+    """Вернуть файлы ``.txt`` из ``input_dir``, отсортированные по имени."""
     directory = Path(input_dir)
     if not directory.is_dir():
         return []
@@ -63,9 +78,9 @@ def find_text_files(input_dir: Path) -> List[Path]:
 
 
 def read_items_from_directory(input_dir: Path) -> Tuple[List[str], List[Path]]:
-    """Read and concatenate all text lists from ``input_dir``.
+    """Прочитать и объединить все текстовые списки из ``input_dir``.
 
-    Returns ``(items, files)`` preserving file order and line order.
+    Возвращает ``(items, files)`` с сохранением порядка файлов и строк.
     """
     files = find_text_files(input_dir)
     items: List[str] = []

@@ -1,8 +1,8 @@
-"""Deterministic knowledge-base matching (minimal FR-04 for day 6).
+"""Детерминированный подбор применения по базе знаний (FR-04, день 6).
 
-The application of an item is taken *only* from ``data/knowledge.json``.
-A weighted score combines title, tags and card body; a score below
-``relevance_threshold`` and every trap card produce the honest answer
+Применение вещи берётся *только* из ``data/knowledge.json``. Взвешенная
+оценка сочетает название, теги и текст карточки; оценка ниже
+``relevance_threshold`` и любая карточка-ловушка дают честный ответ
 «в моей базе применения нет» (``source: unknown_fallback``).
 """
 import re
@@ -14,43 +14,56 @@ from knowledge import Card, KnowledgeBase
 from text_input import normalize_text
 
 _TOKEN_RE = re.compile(r"[а-яёa-z0-9]+")
-_ONE_CHAR = 1
+
+# Порог эвристики словоформ: слова короче не склоняем, общий префикс — не меньше 4 букв.
+MIN_TOKEN_LENGTH = 2
+MIN_STEM_LENGTH = 4
+MIN_COMMON_PREFIX = 4
+MIN_PREFIX_RATIO = 0.75
+
+# Значения поля source и причины отказа от применения.
+SOURCE_BASE = "base"
+SOURCE_UNKNOWN = "unknown_fallback"
+REASON_EMPTY = "пустое название"
+REASON_TRAP = "ловушка в базе знаний"
+REASON_NO_USE = "карточка без применения"
+REASON_NO_CARD = "нет подходящей карточки"
 
 
 def normalize_name(text: str) -> str:
-    """Normalize a name for comparison (lowercase, ё→е, no punctuation)."""
+    """Нормализовать название для сравнения (нижний регистр, ё→е, без пунктуации)."""
     return normalize_text(str(text)).replace("ё", "е")
 
 
 def tokenize(text: str) -> Tuple[str, ...]:
-    """Return lowercase word/number tokens with ё normalized to е."""
+    """Вернуть слова и числа в нижнем регистре с заменой ё на е."""
     return tuple(_TOKEN_RE.findall(normalize_name(text)))
 
 
 def _significant(tokens: Iterable[str]) -> List[str]:
-    return [t for t in tokens if len(t) > _ONE_CHAR]
+    return [t for t in tokens if len(t) >= MIN_TOKEN_LENGTH]
 
 
 def tokens_match(left: str, right: str) -> bool:
-    """Cheap Russian morphology: exact match or a long common prefix.
+    """Простая русская морфология: точное совпадение или длинный общий префикс.
 
-    ``гвозди``/``гвоздей``, ``банка``/``банки`` and ``замок``/``замка`` are
-    treated as the same token; unrelated short words are not.  ``ё`` is
-    normalized to ``е`` before comparison.
+    ``гвозди``/``гвоздей``, ``банка``/``банки`` и ``замок``/``замка``
+    считаются одним словом; несвязанные короткие слова — нет. Перед
+    сравнением ``ё`` заменяется на ``е``.
     """
     left = str(left).lower().replace("ё", "е")
     right = str(right).lower().replace("ё", "е")
     if left == right:
         return True
     first, second = (left, right) if len(left) <= len(right) else (right, left)
-    if len(first) < 4:
+    if len(first) < MIN_STEM_LENGTH:
         return False
     common = 0
     for a, b in zip(first, second):
         if a != b:
             break
         common += 1
-    return common >= 4 and common >= 0.75 * len(first)
+    return common >= MIN_COMMON_PREFIX and common >= MIN_PREFIX_RATIO * len(first)
 
 
 def _overlap(query_tokens: Iterable[str], target_tokens: Iterable[str]) -> float:
@@ -63,12 +76,12 @@ def _overlap(query_tokens: Iterable[str], target_tokens: Iterable[str]) -> float
 
 
 def title_similarity(query_tokens: Iterable[str], item: str) -> float:
-    """Fraction of query tokens found in the card title."""
+    """Доля слов запроса, найденных в названии карточки."""
     return _overlap(query_tokens, _significant(tokenize(item)))
 
 
 def tag_similarity(query_norm: str, query_tokens: Iterable[str], tags: Iterable[str]) -> float:
-    """Best coverage of one card tag by the query tokens."""
+    """Лучшее покрытие одного тега карточки словами запроса."""
     best = 0.0
     for tag in tags:
         tag_norm = normalize_name(tag)
@@ -83,31 +96,32 @@ def tag_similarity(query_norm: str, query_tokens: Iterable[str], tags: Iterable[
 
 
 def body_similarity(query_tokens: Iterable[str], text: str) -> float:
-    """Fraction of query tokens found in the card use/alt text."""
+    """Доля слов запроса, найденных в тексте применения (use/alt)."""
     return _overlap(query_tokens, _significant(tokenize(text)))
 
 
 @dataclass(frozen=True)
 class MatchResult:
-    """One deterministic matching decision, suitable for the console and log."""
+    """Одно детерминированное решение по вещи для консоли и журнала."""
 
     item: str
     normalized: str
-    source: str  # "base" or "unknown_fallback"
+    source: str  # SOURCE_BASE или SOURCE_UNKNOWN
     score: float
     card_id: Optional[object] = None
     use: Optional[str] = None
     alt: Optional[str] = None
     reason: Optional[str] = None
+    section: Optional[str] = None
 
     @property
     def has_application(self) -> bool:
-        """True only for real base uses (never traps)."""
-        return self.source == "base" and bool(self.use)
+        """True только для реального применения из базы (ловушки не считаются)."""
+        return self.source == SOURCE_BASE and bool(self.use)
 
 
 def score_card(query_norm: str, query_tokens: List[str], card: Card, config: ConfigManager) -> float:
-    """Return a weighted 0..1 relevance score for one card."""
+    """Вернуть взвешенную оценку релевантности карточки от 0 до 1."""
     tag_weight, title_weight, body_weight = config.get_weights()
     total_weight = tag_weight + title_weight + body_weight
     if total_weight <= 0:
@@ -120,12 +134,12 @@ def score_card(query_norm: str, query_tokens: List[str], card: Card, config: Con
 
 
 def match_item(item: str, kb: KnowledgeBase, config: ConfigManager) -> MatchResult:
-    """Find the best card for ``item`` or return an honest unknown fallback."""
+    """Найти лучшую карточку для ``item`` или вернуть честный отказ «не знаю»."""
     query_norm = normalize_name(item)
     query_tokens = _significant(tokenize(item))
     if not query_tokens:
-        return MatchResult(item=item, normalized=query_norm, source="unknown_fallback",
-                           score=0.0, reason="пустое название")
+        return MatchResult(item=item, normalized=query_norm, source=SOURCE_UNKNOWN,
+                           score=0.0, reason=REASON_EMPTY)
 
     scored = [(score_card(query_norm, query_tokens, card, config), card) for card in kb.cards]
     scored.sort(key=lambda pair: (-pair[0], str(pair[1].id)))
@@ -135,24 +149,24 @@ def match_item(item: str, kb: KnowledgeBase, config: ConfigManager) -> MatchResu
     if best_card is not None and best_score >= threshold:
         if best_card.trap:
             return MatchResult(
-                item=item, normalized=query_norm, source="unknown_fallback",
+                item=item, normalized=query_norm, source=SOURCE_UNKNOWN,
                 score=best_score, card_id=best_card.id,
-                reason="ловушка в базе знаний",
+                reason=REASON_TRAP, section=best_card.section,
             )
         if not best_card.has_use:
             return MatchResult(
-                item=item, normalized=query_norm, source="unknown_fallback",
+                item=item, normalized=query_norm, source=SOURCE_UNKNOWN,
                 score=best_score, card_id=best_card.id,
-                reason="карточка без применения",
+                reason=REASON_NO_USE, section=best_card.section,
             )
         return MatchResult(
-            item=item, normalized=query_norm, source="base",
+            item=item, normalized=query_norm, source=SOURCE_BASE,
             score=best_score, card_id=best_card.id,
-            use=best_card.use, alt=best_card.alt,
+            use=best_card.use, alt=best_card.alt, section=best_card.section,
         )
 
     return MatchResult(
-        item=item, normalized=query_norm, source="unknown_fallback",
+        item=item, normalized=query_norm, source=SOURCE_UNKNOWN,
         score=best_score if best_card is not None else 0.0,
-        reason="нет подходящей карточки",
+        reason=REASON_NO_CARD,
     )
