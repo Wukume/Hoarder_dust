@@ -3,9 +3,9 @@
   "tag_weight": 2.0,
   "title_weight": 1.5,
   "body_weight": 1.0,
-  "ai_model": "gpt-4o-mini",
+  "ai_model": "GigaChat-2-Max",
   "ai_temperature": 0.0,
   "timeout_sec": 20,
   "min_confidence": 0.8,
-  "sections": ["одежда", "кухня", "техника", "книги"]
+  "sections": ["clothes", "tools", "kitchen", "other"]
 }
