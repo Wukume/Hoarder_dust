@@ -1,4 +1,4 @@
-"""Tests for deterministic knowledge-base matching (minimal FR-04)."""
+"""Тесты детерминированного подбора по базе знаний (FR-04, день 6)."""
 import json
 import sys
 import tempfile
@@ -70,6 +70,12 @@ class MatchingTest(unittest.TestCase):
         self.assertTrue(tokens_match("отвертка", "отвёртка"))
         self.assertFalse(tokens_match("кот", "кит"))
         self.assertEqual(normalize_name("  Старая Футболка! "), "старая футболка")
+
+    def test_matched_cards_carry_category_section(self):
+        self.assertEqual(match_item("отвёртка", self.kb, self.cfg).section, "tools")
+        self.assertEqual(match_item("стеклянная банка", self.kb, self.cfg).section, "kitchen")
+        self.assertEqual(match_item("старая футболка", self.kb, self.cfg).section, "clothes")
+        self.assertIsNone(match_item("непонятная штуковина", self.kb, self.cfg).section)
 
     def test_photo_like_item_without_card_is_unknown(self):
         for item in ("обувь", "шкаф", "одежда"):

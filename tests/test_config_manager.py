@@ -1,4 +1,4 @@
-"""Tests for config.json defaults and aligned sections."""
+"""Тесты значений по умолчанию config.json и согласованности разделов."""
 import json
 import sys
 import tempfile

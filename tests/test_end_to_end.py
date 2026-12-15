@@ -1,6 +1,6 @@
-"""End-to-end check #1: text declutter works without any model token.
+"""Сквозная проверка №1: текстовый разбор работает без токена модели.
 
-Run: python -m unittest discover -s tests -v
+Запуск: python -m unittest discover -s tests -v
 """
 import contextlib
 import io
@@ -73,6 +73,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("уникальных 8", out)
         self.assertIn("групп дублей 3", out)
         self.assertIn("«отвёртка» ×2", out)
+        self.assertIn("«отвёртка» ×2 [tools]", out)
         self.assertIn("карточка #21", out)
         self.assertIn("карточка #41", out)
         self.assertIn("карточка #1", out)
@@ -105,7 +106,7 @@ class EndToEndTest(unittest.TestCase):
         photo_records = [r for r in records if r["kind"] == "photo"]
         self.assertEqual(len(photo_records), 1)
         self.assertEqual(photo_records[0]["source"], "error")
-        self.assertIsNone(photo_records[0]["confidence"])
+        self.assertEqual(photo_records[0]["confidence"], 0.0)
         self.assertEqual(sum(1 for r in records if r["kind"] == "match"), 8)
 
     def test_check_kb_does_not_run_input_pipeline(self):
@@ -128,6 +129,96 @@ class EndToEndTest(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
         self.assertEqual(code, 1)
+
+    def _clarification_record(self, **overrides):
+        record = {
+            "timestamp": "2026-12-15T00:00:00Z",
+            "kind": "photo",
+            "file": "photo_1.png",
+            "model": "GigaChat-2-Max",
+            "source": "ai",
+            "confidence": 0.41,
+            "status": "needs_clarification",
+            "item": None,
+            "quantity": "несколько",
+            "label_text": None,
+            "category": "unknown",
+            "question": "Что изображено на фото?",
+            "error": None,
+        }
+        record.update(overrides)
+        return record
+
+    def _run_with_clarification(self, input_value, extra_args=None):
+        (self.input / "photo_1.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        fake_recognizer = mock.Mock()
+        fake_recognizer.recognize_directory.return_value = [self._clarification_record()]
+        with mock.patch.object(hoarder, "PhotoRecognizer", return_value=fake_recognizer):
+            with mock.patch.object(hoarder, "_can_ask_user", return_value=True):
+                with mock.patch("builtins.input", return_value=input_value) as ask:
+                    code, out = self.run_cli(extra_args)
+        return code, out, ask, fake_recognizer
+
+    def test_clarification_answer_is_used_and_logged(self):
+        code, out, ask, fake_recognizer = self._run_with_clarification("старая футболка")
+        self.assertEqual(code, 0)
+        ask.assert_called_once()
+        self.assertTrue(fake_recognizer.close.called)
+        self.assertIn("уточнено пользователем", out)
+        self.assertIn("старая футболка", out)
+        self.assertIn("карточка #1", out)
+        records = self.read_log()
+        clarifications = [r for r in records if r.get("kind") == "photo_clarification"]
+        self.assertEqual(len(clarifications), 1)
+        self.assertEqual(clarifications[0]["file"], "photo_1.png")
+        self.assertEqual(clarifications[0]["question"], "Что изображено на фото?")
+        self.assertEqual(clarifications[0]["answer"], "старая футболка")
+        self.assertEqual(clarifications[0]["source"], "user")
+        self.assertEqual(clarifications[0]["confidence"], 1.0)
+        photo_matches = [r for r in records if r.get("kind") == "match" and r.get("origin") == "photo"]
+        self.assertEqual(len(photo_matches), 1)
+        self.assertEqual(photo_matches[0]["card_id"], 1)
+        self.assertEqual(photo_matches[0]["source"], "base")
+        self.assertEqual(photo_matches[0]["category"], "clothes")
+
+    def test_clarification_empty_answer_skips_photo(self):
+        code, out, ask, _ = self._run_with_clarification("   ")
+        self.assertEqual(code, 0)
+        ask.assert_called_once()
+        self.assertIn("пропущено пользователем", out)
+        records = self.read_log()
+        self.assertFalse([r for r in records if r.get("kind") == "photo_clarification"])
+        self.assertFalse([r for r in records if r.get("kind") == "match" and r.get("origin") == "photo"])
+
+    def test_no_clarify_flag_does_not_prompt(self):
+        code, out, ask, _ = self._run_with_clarification("старая футболка", ["--no-clarify"])
+        self.assertEqual(code, 0)
+        ask.assert_not_called()
+        self.assertNotIn("уточнено пользователем", out)
+        records = self.read_log()
+        self.assertFalse([r for r in records if r.get("kind") == "photo_clarification"])
+
+    def test_text_categories_from_model_are_printed_and_logged(self):
+        predicted = {
+            "отвёртка": "tools",
+            "стеклянная банка": "kitchen",
+            "старая футболка": "clothes",
+            "банка гвоздей": "tools",
+            "пакет с пакетами": "other",
+            "провода без подписи": "other",
+            "сломанный будильник": "kitchen",
+            "ключ от неизвестного замка": "other",
+        }
+        fake_classifier = mock.Mock()
+        fake_classifier.classify.return_value = predicted
+        with mock.patch.object(hoarder, "TextCategoryClassifier", return_value=fake_classifier):
+            code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        fake_classifier.classify.assert_called_once()
+        self.assertIn("«сломанный будильник» [kitchen]", out)
+        records = self.read_log()
+        alarm = [r for r in records if r.get("item") == "сломанный будильник"][0]
+        self.assertEqual(alarm["category"], "kitchen")
 
 
 if __name__ == "__main__":

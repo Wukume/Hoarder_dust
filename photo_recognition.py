@@ -1,11 +1,11 @@
-"""Photo recognition via GigaChat (FR-02).
+"""Распознавание фотографий через GigaChat (FR-02).
 
-The recognizer sends each ``.jpg/.jpeg/.png`` photo to GigaChat-2-Max,
-asks for a strict JSON answer (item, quantity, label_text, category,
-confidence, question), applies the ``min_confidence`` threshold and writes
-every attempt to ``output/ai_log.jsonl``.  Missing credentials, API errors
-and timeouts never crash the program: the photo is skipped with an honest
-log record and exit code 0.
+Распознаватель отправляет каждое фото ``.jpg/.jpeg/.png`` в GigaChat-2-Max,
+запрашивает строгий JSON-ответ (item, quantity, label_text, category,
+confidence, question), применяет порог ``min_confidence`` и записывает
+каждую попытку в ``output/ai_log.jsonl``. Отсутствие учётных данных,
+ошибки API и таймауты не роняют программу: фото пропускается с честной
+записью в журнале, код возврата 0.
 """
 import json
 import mimetypes
@@ -17,7 +17,9 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from ai_log import DEFAULT_LOG_PATH, append_ai_log, utc_now_iso
 from config_manager import ConfigManager
 
-PHOTO_EXTENSIONS = (".jpg", ".jpeg", ".png")
+# Поддерживаемые расширения фото и соответствующие MIME-типы (единый источник).
+MIME_BY_SUFFIX = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+PHOTO_EXTENSIONS = tuple(MIME_BY_SUFFIX)
 UNKNOWN_CATEGORY = "unknown"
 CATEGORY_HINTS = {
     "clothes": "одежда, обувь, аксессуары",
@@ -27,15 +29,52 @@ CATEGORY_HINTS = {
     UNKNOWN_CATEGORY: "не удалось уверенно определить",
 }
 
+# Имена переменных окружения. Значение токена берётся только из окружения
+# (или локального .env), в коде и коммитах токена нет.
+ENV_TOKEN = "GIGACHAT_TOKEN"
+ENV_CREDENTIALS = "GIGACHAT_CREDENTIALS"
+ENV_ACCESS_TOKEN = "GIGACHAT_ACCESS_TOKEN"
+ENV_USER = "GIGACHAT_USER"
+ENV_PASSWORD = "GIGACHAT_PASSWORD"
+ENV_SCOPE = "GIGACHAT_SCOPE"
+ENV_CA_BUNDLE = "GIGACHAT_CA_BUNDLE_FILE"
+ENV_FILE_NAME = ".env"
+
+# Поля ответа модели — единый список для схемы, парсера и записи журнала.
+RESPONSE_FIELDS = ("item", "quantity", "label_text", "category", "confidence", "question")
+
+# Шкала приблизительного количества по ТЗ (FR-02).
+QUANTITY_ONE = "один"
+QUANTITY_SEVERAL = "несколько"
+QUANTITY_MANY = "много"
+QUANTITY_UNKNOWN = "трудно назвать определенное количество"
+QUANTITY_VALUES = (QUANTITY_ONE, QUANTITY_SEVERAL, QUANTITY_MANY, QUANTITY_UNKNOWN)
+
+# Статусы, источники и виды записей журнала.
+STATUS_OK = "ok"
+STATUS_NEEDS_CLARIFICATION = "needs_clarification"
+STATUS_ERROR = "error"
+STATUS_TIMEOUT = "timeout"
+SOURCE_AI = "ai"
+SOURCE_USER = "user"
+SOURCE_ERROR = "error"
+SOURCE_TIMEOUT = "timeout"
+KIND_PHOTO = "photo"
+KIND_PHOTO_CLARIFICATION = "photo_clarification"
+
+# Запасной текст уточняющего вопроса, если модель не предложила свой.
+FALLBACK_QUESTION = "Уточните, пожалуйста, что изображено на фото {name}?"
+
 
 def load_env_file(path: Optional[Path] = None) -> Optional[Path]:
-    """Load ``KEY=VALUE`` pairs from ``.env`` into ``os.environ``.
+    """Загрузить пары ``KEY=VALUE`` из ``.env`` в ``os.environ``.
 
-    Existing environment variables are never overwritten.  Missing file is
-    ignored silently.  Returns the path that was loaded, or ``None``.
+    Существующие переменные окружения не перезаписываются. Отсутствие файла
+    игнорируется. Возвращает путь загруженного файла или ``None``.
     """
     if path is None:
-        candidates = [Path(__file__).resolve().parent / ".env", Path.cwd() / ".env"]
+        candidates = [Path(__file__).resolve().parent / ENV_FILE_NAME,
+                      Path.cwd() / ENV_FILE_NAME]
         env_path = next((p for p in candidates if p.is_file()), None)
     else:
         env_path = Path(path)
@@ -64,17 +103,72 @@ def load_env_file(path: Optional[Path] = None) -> Optional[Path]:
     return env_path
 
 
+def credentials_available() -> bool:
+    """Проверить, заданы ли учётные данные GigaChat в переменных окружения."""
+    return bool(
+        os.environ.get(ENV_TOKEN)
+        or os.environ.get(ENV_CREDENTIALS)
+        or os.environ.get(ENV_ACCESS_TOKEN)
+        or (os.environ.get(ENV_USER) and os.environ.get(ENV_PASSWORD))
+    )
+
+
+def resolve_ca_bundle() -> Optional[str]:
+    """Вернуть путь к CA-сертификату GigaChat из окружения или ``None``."""
+    value = os.environ.get(ENV_CA_BUNDLE)
+    if not value:
+        return None
+    path = Path(value)
+    if path.is_absolute():
+        return str(path)
+    for base in (Path.cwd(), Path(__file__).resolve().parent):
+        candidate = base / path
+        if candidate.is_file():
+            return str(candidate)
+    return str(path)
+
+
+def build_gigachat_client(config: ConfigManager) -> Any:
+    """Создать клиент GigaChat по параметрам config.json и переменным окружения."""
+    from gigachat import GigaChat  # ленивый импорт: --check-kb работает без зависимости
+
+    kwargs: Dict[str, Any] = {
+        "model": config.get_model(),
+        "timeout": config.get_timeout(),
+        "verify_ssl_certs": True,
+    }
+    credentials = os.environ.get(ENV_TOKEN) or os.environ.get(ENV_CREDENTIALS)
+    access_token = os.environ.get(ENV_ACCESS_TOKEN)
+    user = os.environ.get(ENV_USER)
+    password = os.environ.get(ENV_PASSWORD)
+    if credentials:
+        kwargs["credentials"] = credentials
+    if access_token:
+        kwargs["access_token"] = access_token
+    if user and password:
+        kwargs["user"] = user
+        kwargs["password"] = password
+    scope = os.environ.get(ENV_SCOPE)
+    if scope:
+        kwargs["scope"] = scope
+    ca_bundle = resolve_ca_bundle()
+    if ca_bundle:
+        if not Path(ca_bundle).is_file():
+            raise FileNotFoundError(f"файл сертификата не найден: {ca_bundle}")
+        kwargs["ca_bundle_file"] = ca_bundle
+    return GigaChat(**kwargs)
+
+
 def mime_for_photo(path: Path) -> str:
-    """Return a MIME type for a supported photo extension."""
-    by_suffix = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+    """Вернуть MIME-тип для поддерживаемого расширения фото."""
     suffix = Path(path).suffix.lower()
-    if suffix in by_suffix:
-        return by_suffix[suffix]
+    if suffix in MIME_BY_SUFFIX:
+        return MIME_BY_SUFFIX[suffix]
     return mimetypes.guess_type(str(path))[0] or "application/octet-stream"
 
 
 def find_photos(input_dir: Path) -> List[Path]:
-    """Return supported photos from ``input_dir`` sorted by filename."""
+    """Вернуть поддерживаемые фото из ``input_dir``, отсортированные по имени."""
     directory = Path(input_dir)
     if not directory.is_dir():
         return []
@@ -85,28 +179,34 @@ def find_photos(input_dir: Path) -> List[Path]:
 
 
 def build_photo_schema(categories: Iterable[str]) -> Dict[str, Any]:
-    """Build a strict JSON schema for one photo recognition response."""
+    """Собрать строгую JSON-схему ответа по одному фото."""
     allowed = sorted(set(categories) | {UNKNOWN_CATEGORY})
+    properties: Dict[str, Any] = {
+        "item": {
+            "type": ["string", "null"],
+            "description": "Название вещи или группы однотипных вещей на русском или null.",
+        },
+        "quantity": {
+            "type": "string",
+            "enum": list(QUANTITY_VALUES),
+            "description": "Приблизительное количество: один, несколько, много; "
+                           "«трудно назвать определенное количество» — если оценить нельзя.",
+        },
+        "label_text": {"type": ["string", "null"]},
+        "category": {"type": "string", "enum": allowed},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "question": {"type": ["string", "null"]},
+    }
     return {
         "type": "object",
-        "properties": {
-            "item": {
-                "type": ["string", "null"],
-                "description": "Название вещи или группы однотипных вещей на русском или null.",
-            },
-            "quantity": {"type": "integer", "minimum": 0},
-            "label_text": {"type": ["string", "null"]},
-            "category": {"type": "string", "enum": allowed},
-            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "question": {"type": ["string", "null"]},
-        },
-        "required": ["item", "quantity", "label_text", "category", "confidence", "question"],
+        "properties": properties,
+        "required": list(RESPONSE_FIELDS),
         "additionalProperties": False,
     }
 
 
 def build_photo_prompt(min_confidence: float, categories: Iterable[str]) -> str:
-    """Return the recognition prompt with the configured threshold."""
+    """Вернуть промпт распознавания фото с настроенным порогом уверенности."""
     category_lines = []
     for name in list(categories) + [UNKNOWN_CATEGORY]:
         hint = CATEGORY_HINTS.get(name, "")
@@ -118,8 +218,9 @@ def build_photo_prompt(min_confidence: float, categories: Iterable[str]) -> str:
         "- item — название вещи или группы однотипных вещей одной короткой фразой на русском "
         "(например, «отвёртка», «стеклянная банка», «одежда»). Если на фото несколько разных "
         "предметов или невозможно надёжно определить, что это за вещь, верни null.\n"
-        "- quantity — количество предметов (целое число ≥ 0). Если предмет один — 1; "
-        "если посчитать невозможно — 0.\n"
+        f"- quantity — приблизительное количество предметов одной строкой: «{QUANTITY_ONE}», "
+        f"«{QUANTITY_SEVERAL}», «{QUANTITY_MANY}» или «{QUANTITY_UNKNOWN}». "
+        "Не пиши количество цифрой.\n"
         "- label_text — текст, который реально читается на этикетке или упаковке; если текста "
         "нет или он нечитаем — null. Не придумывай текст.\n"
         "- category — одна из категорий:\n"
@@ -133,11 +234,8 @@ def build_photo_prompt(min_confidence: float, categories: Iterable[str]) -> str:
     )
 
 
-def parse_model_response(content: Any, categories: Iterable[str]) -> Dict[str, Any]:
-    """Parse and validate the JSON returned by the model.
-
-    Raises ``ValueError`` on malformed or incomplete answers.
-    """
+def extract_json_object(content: Any) -> Dict[str, Any]:
+    """Выделить JSON-объект из текста ответа модели (включая обёртку ```)."""
     if not isinstance(content, str) or not content.strip():
         raise ValueError("модель вернула пустой ответ")
     text = content.strip()
@@ -157,7 +255,16 @@ def parse_model_response(content: Any, categories: Iterable[str]) -> Dict[str, A
         raise ValueError(f"модель вернула невалидный JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError("ответ модели должен быть JSON-объектом")
-    missing = [k for k in ("item", "quantity", "label_text", "category", "confidence", "question") if k not in raw]
+    return raw
+
+
+def parse_model_response(content: Any, categories: Iterable[str]) -> Dict[str, Any]:
+    """Разобрать и проверить JSON, возвращённый моделью.
+
+    Бросает ``ValueError`` при некорректном или неполном ответе.
+    """
+    raw = extract_json_object(content)
+    missing = [k for k in RESPONSE_FIELDS if k not in raw]
     if missing:
         raise ValueError(f"в ответе модели нет полей: {missing}")
 
@@ -169,10 +276,11 @@ def parse_model_response(content: Any, categories: Iterable[str]) -> Dict[str, A
         item = item.strip() or None
 
     quantity = raw["quantity"]
-    if isinstance(quantity, bool) or not isinstance(quantity, int):
-        raise ValueError("поле quantity должно быть целым числом")
-    if quantity < 0:
-        raise ValueError("поле quantity не может быть отрицательным")
+    if not isinstance(quantity, str):
+        raise ValueError("поле quantity должно быть строкой")
+    quantity = quantity.strip().lower()
+    if quantity not in QUANTITY_VALUES:
+        raise ValueError(f"поле quantity должно быть одним из: {', '.join(QUANTITY_VALUES)}")
 
     label_text = raw["label_text"]
     if label_text is not None:
@@ -208,13 +316,13 @@ def parse_model_response(content: Any, categories: Iterable[str]) -> Dict[str, A
 
 
 def run_with_timeout(func: Callable[[], Any], timeout_sec: float) -> Any:
-    """Run ``func`` in a daemon thread and raise ``TimeoutError`` on timeout."""
+    """Запустить ``func`` в фоновом потоке и бросить ``TimeoutError`` по таймауту."""
     outcome: Dict[str, Any] = {}
 
     def target() -> None:
         try:
             outcome["value"] = func()
-        except BaseException as exc:  # re-raised in the caller thread
+        except BaseException as exc:  # исключение будет повторно брошено в вызывающем потоке
             outcome["error"] = exc
 
     worker = threading.Thread(target=target, daemon=True)
@@ -228,7 +336,7 @@ def run_with_timeout(func: Callable[[], Any], timeout_sec: float) -> Any:
 
 
 class PhotoRecognizer:
-    """Recognize photos with GigaChat and log every attempt to JSONL."""
+    """Распознавание фото через GigaChat с записью каждой попытки в JSONL."""
 
     def __init__(
         self,
@@ -242,67 +350,22 @@ class PhotoRecognizer:
         self._client = client
 
     def unavailable_reason(self) -> Optional[str]:
-        """Return why recognition cannot run, or ``None`` if it can."""
+        """Вернуть причину, по которой распознавание невозможно, или ``None``."""
         if not self.config.is_ai_enabled() or not self.model:
             return "модель не настроена (ai_model пуст)"
         if self._client is not None:
             return None
-        has_creds = bool(
-            os.environ.get("GIGACHAT_CREDENTIALS")
-            or os.environ.get("GIGACHAT_ACCESS_TOKEN")
-            or (os.environ.get("GIGACHAT_USER") and os.environ.get("GIGACHAT_PASSWORD"))
-        )
-        if not has_creds:
-            return "нет учётных данных GigaChat (GIGACHAT_CREDENTIALS)"
+        if not credentials_available():
+            return "нет учётных данных GigaChat (GIGACHAT_TOKEN)"
         return None
 
-    def _resolve_ca_bundle(self) -> Optional[str]:
-        value = os.environ.get("GIGACHAT_CA_BUNDLE_FILE")
-        if not value:
-            return None
-        path = Path(value)
-        if path.is_absolute():
-            return str(path)
-        for base in (Path.cwd(), Path(__file__).resolve().parent):
-            candidate = base / path
-            if candidate.is_file():
-                return str(candidate)
-        return str(path)
-
     def _get_client(self) -> Any:
-        if self._client is not None:
-            return self._client
-        from gigachat import GigaChat  # lazy import keeps --check-kb dependency-free
-
-        kwargs: Dict[str, Any] = {
-            "model": self.model,
-            "timeout": self.config.get_timeout(),
-            "verify_ssl_certs": True,
-        }
-        credentials = os.environ.get("GIGACHAT_CREDENTIALS")
-        access_token = os.environ.get("GIGACHAT_ACCESS_TOKEN")
-        user = os.environ.get("GIGACHAT_USER")
-        password = os.environ.get("GIGACHAT_PASSWORD")
-        if credentials:
-            kwargs["credentials"] = credentials
-        if access_token:
-            kwargs["access_token"] = access_token
-        if user and password:
-            kwargs["user"] = user
-            kwargs["password"] = password
-        scope = os.environ.get("GIGACHAT_SCOPE")
-        if scope:
-            kwargs["scope"] = scope
-        ca_bundle = self._resolve_ca_bundle()
-        if ca_bundle:
-            if not Path(ca_bundle).is_file():
-                raise FileNotFoundError(f"файл сертификата не найден: {ca_bundle}")
-            kwargs["ca_bundle_file"] = ca_bundle
-        self._client = GigaChat(**kwargs)
+        if self._client is None:
+            self._client = build_gigachat_client(self.config)
         return self._client
 
     def _call_gigachat(self, photo_path: Path) -> Dict[str, Any]:
-        """Upload one photo, ask GigaChat for JSON and delete the remote file."""
+        """Загрузить фото в GigaChat, запросить JSON и удалить удалённый файл."""
         from gigachat.models import Chat, Messages, MessagesRole
         from gigachat.models.response_format import JsonSchemaResponseFormat
 
@@ -350,18 +413,18 @@ class PhotoRecognizer:
             print(f"Предупреждение: не удалось записать ai_log.jsonl: {exc}")
 
     def recognize_photo(self, photo_path: Path) -> Dict[str, Any]:
-        """Recognize one photo and return the (also logged) result record."""
+        """Распознать одно фото и вернуть запись результата (она же пишется в журнал)."""
         path = Path(photo_path)
         threshold = self.config.get_min_confidence()
         timeout = self.config.get_timeout()
         record: Dict[str, Any] = {
             "timestamp": utc_now_iso(),
-            "kind": "photo",
+            "kind": KIND_PHOTO,
             "file": path.name,
             "model": self.model or None,
-            "source": "error",
-            "confidence": None,
-            "status": "error",
+            "source": SOURCE_ERROR,
+            "confidence": 0.0,
+            "status": STATUS_ERROR,
             "item": None,
             "quantity": None,
             "label_text": None,
@@ -380,19 +443,20 @@ class PhotoRecognizer:
             parsed = run_with_timeout(lambda: self._call_gigachat(path), timeout)
         except TimeoutError:
             record.update({
-                "source": "timeout",
-                "status": "timeout",
+                "source": SOURCE_TIMEOUT,
+                "status": STATUS_TIMEOUT,
                 "error": f"превышен таймаут {timeout} с",
             })
             self._log(record)
             return record
-        except Exception as exc:  # API errors must not crash the pipeline
-            record.update({"source": "error", "status": "error", "error": str(exc) or type(exc).__name__})
+        except Exception as exc:  # ошибки API не должны ронять пайплайн
+            record.update({"source": SOURCE_ERROR, "status": STATUS_ERROR,
+                           "error": str(exc) or type(exc).__name__})
             self._log(record)
             return record
 
         record.update({
-            "source": "ai",
+            "source": SOURCE_AI,
             "confidence": parsed["confidence"],
             "item": parsed["item"],
             "quantity": parsed["quantity"],
@@ -401,20 +465,20 @@ class PhotoRecognizer:
             "question": parsed["question"],
         })
         if parsed["item"] is None or parsed["confidence"] < threshold:
-            record["status"] = "needs_clarification"
+            record["status"] = STATUS_NEEDS_CLARIFICATION
             if not record["question"]:
-                record["question"] = f"Уточните, пожалуйста, что изображено на фото {path.name}?"
+                record["question"] = FALLBACK_QUESTION.format(name=path.name)
         else:
-            record["status"] = "ok"
+            record["status"] = STATUS_OK
         self._log(record)
         return record
 
     def recognize_directory(self, input_dir: Path) -> List[Dict[str, Any]]:
-        """Recognize all supported photos in ``input_dir`` in filename order."""
+        """Распознать все поддерживаемые фото из ``input_dir`` по порядку имён."""
         return [self.recognize_photo(p) for p in find_photos(Path(input_dir))]
 
     def close(self) -> None:
-        """Close the underlying client when it supports ``close()``."""
+        """Закрыть клиент, если он поддерживает метод ``close()``."""
         if self._client is not None and hasattr(self._client, "close"):
             try:
                 self._client.close()

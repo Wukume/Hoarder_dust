@@ -1,8 +1,9 @@
-"""Append-only JSONL protocol for AI calls and knowledge-base matches.
+"""Протокол вызовов нейросети и решений по базе в формате JSONL (append-only).
 
-Every record contains at least ``kind``, ``source`` and ``confidence`` so the
-log can be audited: photo recognition uses ``source`` in
-``{ai, error, timeout}`` and base matching uses ``{base, unknown_fallback}``.
+Каждая запись содержит как минимум ``kind``, ``source`` и ``confidence``,
+чтобы журнал можно было проверить: распознавание фото использует ``source``
+из ``{ai, user, error, timeout}``, подбор по базе — ``{base, unknown_fallback}``,
+а классификация текста — ``ai``, ``error`` или ``timeout``.
 """
 import json
 from datetime import datetime, timezone
@@ -13,15 +14,15 @@ DEFAULT_LOG_PATH = Path("output") / "ai_log.jsonl"
 
 
 def utc_now_iso() -> str:
-    """Return the current UTC timestamp in ISO-8601 format with ``Z``."""
+    """Вернуть текущую метку времени UTC в формате ISO-8601 с ``Z``."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def append_ai_log(record: Dict[str, Any], log_path: Path = DEFAULT_LOG_PATH) -> None:
-    """Append one JSON record as a single line to ``log_path``.
+    """Дописать одну запись как строку JSONL в ``log_path``.
 
-    The parent directory is created automatically. Existing log lines are
-    preserved (append-only protocol between runs).
+    Родительская папка создаётся автоматически. Существующие строки журнала
+    сохраняются (протокол append-only между запусками).
     """
     path = Path(log_path)
     path.parent.mkdir(parents=True, exist_ok=True)
