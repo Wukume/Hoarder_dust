@@ -1,0 +1,83 @@
+"""Tests for deterministic knowledge-base matching (minimal FR-04)."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from config_manager import ConfigManager  # noqa: E402
+from knowledge import load_knowledge  # noqa: E402
+from matching import match_item, normalize_name, tokens_match  # noqa: E402
+
+
+class MatchingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.kb = load_knowledge(ROOT / "data" / "knowledge.json")
+        cls.cfg = ConfigManager(str(ROOT / "config.json"))
+
+    def test_known_items_get_expected_cards(self):
+        cases = {
+            "отвёртка": 21,
+            "стеклянная банка": 41,
+            "старая футболка": 1,
+            "банка гвоздей": 22,
+            "пакет с пакетами": 44,
+        }
+        for item, card_id in cases.items():
+            with self.subTest(item=item):
+                result = match_item(item, self.kb, self.cfg)
+                self.assertEqual(result.source, "base")
+                self.assertEqual(result.card_id, card_id)
+                self.assertTrue(result.has_application)
+                self.assertTrue(result.use)
+                self.assertGreaterEqual(result.score, self.cfg.get_relevance_threshold())
+
+    def test_traps_are_honest_unknowns(self):
+        for item in ("провода без подписи", "сломанный будильник",
+                     "ключ от неизвестного замка", "засохший маркер"):
+            with self.subTest(item=item):
+                result = match_item(item, self.kb, self.cfg)
+                self.assertEqual(result.source, "unknown_fallback")
+                self.assertIsNone(result.use)
+                self.assertIsNone(result.alt)
+                self.assertIn("ловушка", result.reason or "")
+                self.assertFalse(result.has_application)
+
+    def test_unknown_item_gets_no_invented_use(self):
+        result = match_item("непонятная штуковина", self.kb, self.cfg)
+        self.assertEqual(result.source, "unknown_fallback")
+        self.assertIsNone(result.use)
+        self.assertEqual(result.reason, "нет подходящей карточки")
+
+    def test_threshold_controls_matching(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "config.json"
+            path.write_text(json.dumps({"relevance_threshold": 0.95}), encoding="utf-8")
+            strict = ConfigManager(str(path))
+            result = match_item("отвёртка", self.kb, strict)
+            self.assertEqual(result.source, "unknown_fallback")
+            self.assertIsNone(result.use)
+            path.write_text(json.dumps({"relevance_threshold": 0.1}), encoding="utf-8")
+            loose = ConfigManager(str(path))
+            self.assertEqual(match_item("отвёртка", self.kb, loose).source, "base")
+
+    def test_tokens_match_handles_russian_endings(self):
+        self.assertTrue(tokens_match("гвозди", "гвоздей"))
+        self.assertTrue(tokens_match("банка", "банки"))
+        self.assertTrue(tokens_match("отвертка", "отвёртка"))
+        self.assertFalse(tokens_match("кот", "кит"))
+        self.assertEqual(normalize_name("  Старая Футболка! "), "старая футболка")
+
+    def test_photo_like_item_without_card_is_unknown(self):
+        for item in ("обувь", "шкаф", "одежда"):
+            with self.subTest(item=item):
+                result = match_item(item, self.kb, self.cfg)
+                self.assertEqual(result.source, "unknown_fallback")
+                self.assertIsNone(result.use)
+
+
+if __name__ == "__main__":
+    unittest.main()
