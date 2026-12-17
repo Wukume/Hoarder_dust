@@ -1,4 +1,4 @@
-"""Tests for the knowledge base loader (FR-01). Run: python -m unittest discover tests"""
+"""Тесты загрузчика базы знаний (FR-01). Запуск: python -m unittest discover -s tests -v"""
 import json
 import sys
 import tempfile
@@ -12,7 +12,7 @@ SAMPLE = Path(__file__).parent / "fixtures" / "knowledge.sample.json"
 
 
 def write_tmp(content) -> Path:
-    """Write JSON content to a temp file and return its path."""
+    """Записать JSON-содержимое во временный файл и вернуть путь к нему."""
     tmp = Path(tempfile.mkdtemp()) / "kb.json"
     tmp.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
     return tmp

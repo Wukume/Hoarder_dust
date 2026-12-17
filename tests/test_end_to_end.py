@@ -113,7 +113,7 @@ class EndToEndTest(unittest.TestCase):
         code, out = self.run_cli(["--check-kb"])
         self.assertEqual(code, 0)
         self.assertIn("База знаний: 82 карточек", out)
-        self.assertNotIn("Input folder", out)
+        self.assertNotIn("Папка ввода", out)
         self.assertFalse((self.work / "output" / "ai_log.jsonl").exists())
 
     def test_missing_input_folder_returns_error(self):

@@ -38,8 +38,8 @@
   (`get_model`, `get_timeout`, `get_min_confidence`, `get_temperature`,
   `get_relevance_threshold`, `get_weights`, `get_sections`).
 - `.env.example`, публичный сертификат
-  `certs/russian_trusted_root_ca.pem`, 3 тестовых фото
-  (`test_input/photo_1.png`–`photo_3.png`).
+  `certs/russian_trusted_root_ca.pem`, контрольный набор: 2 тестовых фото
+  (`test_input/photo_1.png`, `test_input/photo_2.png`) и `list.txt`.
 - 19 тестов в `tests/test_photo_recognition.py` с моками GigaChat: успех,
   шкала количества, низкая уверенность, `item=null`, ошибка API, невалидный
   JSON, таймаут, отсутствие токена, `GIGACHAT_TOKEN`, append-only лог,
@@ -51,9 +51,8 @@
 |------|------------------|------------|-----------|-------------|
 | `photo_1.png` | обувь | много | clothes | 0.95 |
 | `photo_2.png` | шкаф | один | other | 1.00 |
-| `photo_3.png` | одежда | много | clothes | 1.00 |
 
-Все три записи попали в `output/ai_log.jsonl` с `source: ai` и
+Обе записи попали в `output/ai_log.jsonl` с `source: ai` и
 `confidence`. Количество передаётся строкой по шкале ТЗ, название не
 выдумывается. При повторном прогоне возможен таймаут отдельного фото (тогда
 запись получает `source: timeout`, `confidence: 0.0`, фото пропускается, а

@@ -86,7 +86,7 @@ python hoarder.py --check-kb
 | `.gitattributes` | запрет смены переводов строк в базе знаний и её хеше (одинаковый SHA-256 на Linux и Windows) |
 | `data/knowledge.json` | база применений (82 карточки), **после фиксации не редактируется** |
 | `data/knowledge.json.sha256` | эталонный хеш базы |
-| `test_input/` | тестовый набор: 3 фото (`photo_1.png`–`photo_3.png`) и `list.txt` |
+| `test_input/` | контрольный тестовый набор: 2 фото (`photo_1.png`, `photo_2.png`) и `list.txt` |
 | `tests/` | unit- и end-to-end тесты (`python -m unittest discover -s tests -v`) |
 | `certs/russian_trusted_root_ca.pem` | публичный корневой сертификат для HTTPS GigaChat |
 | `docs/day5-6-changes.md` | подробное описание изменений дней 5–6 |

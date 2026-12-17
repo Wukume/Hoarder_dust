@@ -1,8 +1,9 @@
-"""Knowledge base module (FR-01).
+"""Модуль базы знаний (FR-01).
 
-Loads and validates ``data/knowledge.json``: a read-only (after freeze) set of cards
-``{id, section, item, tags[], use, alt?, trap?}`` written by the project author.
-The base is never modified by the program; integrity is checked by SHA-256.
+Загружает и проверяет ``data/knowledge.json``: после фиксации неизменяемый
+набор карточек ``{id, section, item, tags[], use, alt?, trap?}``, составленный
+автором проекта. Программа базу не изменяет; целостность контролируется по
+SHA-256.
 """
 import hashlib
 import json
@@ -18,12 +19,12 @@ MAX_LOAD_SEC = 2.0
 
 
 class KnowledgeBaseError(Exception):
-    """Raised when the knowledge base file is missing or malformed."""
+    """Ошибка базы знаний: файл отсутствует или имеет неверный формат."""
 
 
 @dataclass(frozen=True)
 class Card:
-    """One knowledge base card: an item and how it can be used."""
+    """Одна карточка базы знаний: вещь и способ её применения."""
 
     id: Union[int, str]
     section: str
@@ -35,13 +36,13 @@ class Card:
 
     @property
     def has_use(self) -> bool:
-        """True if the card offers a real use (traps never do)."""
+        """True, если у карточки есть реальное применение (у ловушек его не бывает)."""
         return (not self.trap) and bool(self.use.strip())
 
 
 @dataclass
 class KnowledgeBase:
-    """Loaded base: cards plus load metadata and non-fatal warnings."""
+    """Загруженная база: карточки, метаданные загрузки и некритичные предупреждения."""
 
     cards: List[Card]
     sha256: str
@@ -49,51 +50,53 @@ class KnowledgeBase:
     warnings: List[str] = field(default_factory=list)
 
     def get(self, card_id) -> Optional[Card]:
-        """Return the card with the given id, or None."""
+        """Вернуть карточку с указанным id или None."""
         return next((c for c in self.cards if str(c.id) == str(card_id)), None)
 
     def by_section(self, section: str) -> List[Card]:
-        """Return all cards of one section."""
+        """Вернуть все карточки одного раздела."""
         return [c for c in self.cards if c.section == section]
 
     @property
     def traps(self) -> List[Card]:
-        """Cards for which the system must answer "не знаю"."""
+        """Карточки, по которым система должна ответить «не знаю»."""
         return [c for c in self.cards if c.trap]
 
 
 def file_sha256(path: Path) -> str:
-    """Return the SHA-256 hex digest of a file."""
+    """Вернуть SHA-256-хеш файла в шестнадцатеричном виде."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def parse_card(raw: dict, index: int = 0) -> Card:
-    """Validate one raw JSON object and build a Card.
+    """Проверить один объект JSON и собрать из него карточку Card.
 
-    Raises KnowledgeBaseError describing exactly what is wrong.
+    При ошибке бросает KnowledgeBaseError с точным описанием проблемы.
     """
-    where = f"card #{index + 1}"
+    where = f"карточка #{index + 1}"
     if not isinstance(raw, dict):
-        raise KnowledgeBaseError(f"{where}: expected an object, got {type(raw).__name__}")
+        raise KnowledgeBaseError(f"{where}: ожидался объект, получено {type(raw).__name__}")
     missing = [k for k in ("id", "section", "item", "tags", "use") if k not in raw]
     if missing:
-        raise KnowledgeBaseError(f"{where}: missing fields {missing}")
-    where = f"card id={raw['id']!r}"
+        raise KnowledgeBaseError(f"{where}: отсутствуют поля {missing}")
+    where = f"карточка id={raw['id']!r}"
     if raw["section"] not in SECTIONS:
-        raise KnowledgeBaseError(f"{where}: unknown section {raw['section']!r}, expected one of {SECTIONS}")
+        raise KnowledgeBaseError(
+            f"{where}: неизвестный раздел {raw['section']!r}, ожидается один из {SECTIONS}"
+        )
     if not isinstance(raw["item"], str) or not raw["item"].strip():
-        raise KnowledgeBaseError(f"{where}: empty item")
+        raise KnowledgeBaseError(f"{where}: пустое название item")
     tags = raw["tags"]
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
-        raise KnowledgeBaseError(f"{where}: tags must be a list of strings")
+        raise KnowledgeBaseError(f"{where}: tags должен быть списком строк")
     use = raw["use"] if raw["use"] is not None else ""
     if not isinstance(use, str):
-        raise KnowledgeBaseError(f"{where}: use must be a string")
+        raise KnowledgeBaseError(f"{where}: use должен быть строкой")
     trap = bool(raw.get("trap", False))
     if trap and use.strip():
-        raise KnowledgeBaseError(f"{where}: trap card must have an empty use")
+        raise KnowledgeBaseError(f"{where}: у карточки-ловушки поле use должно быть пустым")
     if not trap and not use.strip():
-        raise KnowledgeBaseError(f"{where}: non-trap card has an empty use")
+        raise KnowledgeBaseError(f"{where}: у обычной карточки пустое поле use")
     return Card(
         id=raw["id"],
         section=raw["section"],
@@ -106,54 +109,55 @@ def parse_card(raw: dict, index: int = 0) -> Card:
 
 
 def load_knowledge(path: Path = DEFAULT_KB_PATH) -> KnowledgeBase:
-    """Read the knowledge base from JSON and return a validated KnowledgeBase.
+    """Прочитать базу знаний из JSON и вернуть проверенный объект KnowledgeBase.
 
-    Accepts either a top-level list of cards or ``{"cards": [...]}``.
-    Fatal problems raise KnowledgeBaseError; size/speed/hash issues are
-    reported in ``KnowledgeBase.warnings``.
+    Принимает список карточек верхнего уровня или ``{"cards": [...]}``.
+    Фатальные ошибки бросают KnowledgeBaseError; проблемы размера, скорости
+    и хеша попадают в ``KnowledgeBase.warnings``.
     """
     path = Path(path)
     if not path.is_file():
-        raise KnowledgeBaseError(f"knowledge base not found: {path}")
+        raise KnowledgeBaseError(f"база знаний не найдена: {path}")
     started = time.perf_counter()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise KnowledgeBaseError(f"{path}: invalid JSON ({exc})") from exc
+        raise KnowledgeBaseError(f"{path}: некорректный JSON ({exc})") from exc
     if isinstance(data, dict):
         data = data.get("cards")
     if not isinstance(data, list):
-        raise KnowledgeBaseError(f"{path}: expected a list of cards")
+        raise KnowledgeBaseError(f"{path}: ожидался список карточек")
 
     cards = [parse_card(raw, i) for i, raw in enumerate(data)]
     ids = [str(c.id) for c in cards]
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
-        raise KnowledgeBaseError(f"duplicate card ids: {duplicates}")
+        raise KnowledgeBaseError(f"дублирующиеся id карточек: {duplicates}")
 
     load_sec = time.perf_counter() - started
     kb = KnowledgeBase(cards=cards, sha256=file_sha256(path), load_sec=load_sec)
     if not MIN_CARDS <= len(cards) <= MAX_CARDS:
-        kb.warnings.append(f"expected {MIN_CARDS}-{MAX_CARDS} cards, found {len(cards)}")
+        kb.warnings.append(f"ожидалось {MIN_CARDS}-{MAX_CARDS} карточек, найдено {len(cards)}")
     if not 3 <= len(kb.traps) <= 4:
-        kb.warnings.append(f"expected 3-4 trap cards, found {len(kb.traps)}")
+        kb.warnings.append(f"ожидалось 3-4 карточки-ловушки, найдено {len(kb.traps)}")
     if load_sec > MAX_LOAD_SEC:
-        kb.warnings.append(f"slow load: {load_sec:.2f}s (limit {MAX_LOAD_SEC}s)")
+        kb.warnings.append(f"медленная загрузка: {load_sec:.2f} с (лимит {MAX_LOAD_SEC} с)")
     kb.warnings.extend(check_hash(path, kb.sha256))
     return kb
 
 
 def check_hash(path: Path, actual: Optional[str] = None) -> List[str]:
-    """Compare the base hash with ``<path>.sha256`` if that file exists.
+    """Сравнить хеш базы с ``<path>.sha256``, если этот файл существует.
 
-    The reference file is created once, right after the teacher's base is
-    copied into the repo (see README). Returns a list of warnings.
+    Эталонный файл создаётся один раз после копирования базы преподавателя
+    в репозиторий (см. README). Возвращает список предупреждений.
     """
     ref_file = Path(str(path) + ".sha256")
     if not ref_file.is_file():
-        return [f"no reference hash file {ref_file.name}: integrity not verified"]
+        return [f"нет эталонного файла хеша {ref_file.name}: целостность не проверена"]
     expected = ref_file.read_text(encoding="utf-8").split()[0].lower()
     actual = actual or file_sha256(path)
     if expected != actual:
-        return [f"HASH MISMATCH: {Path(path).name} was modified (expected {expected[:12]}…, got {actual[:12]}…)"]
+        return [f"HASH MISMATCH: файл {Path(path).name} изменён "
+                f"(ожидалось {expected[:12]}…, получено {actual[:12]}…)"]
     return []

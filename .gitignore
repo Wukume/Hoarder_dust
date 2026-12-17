@@ -1,14 +1,14 @@
-# Python
+# Python: кэш и виртуальные окружения
 __pycache__/
 *.pyc
 .venv/
 venv/
 
-# Secrets live only in .env (GIGACHAT_* variables)
+# Секреты хранятся только в .env (переменные GIGACHAT_*)
 .env
 *.token
 
-# Editors / OS
+# Редакторы и ОС
 .idea/
 .vscode/
 .DS_Store
