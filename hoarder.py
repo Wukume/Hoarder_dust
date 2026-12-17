@@ -1,4 +1,4 @@
-"""CLI entry point of the "AI-hoarder" project.
+"""Точка входа CLI проекта «ИИ-барахольщик».
 
 День 2: загружает и проверяет базу знаний.
 День 5: распознаёт фото в папке ввода через GigaChat и записывает каждую
@@ -36,7 +36,7 @@ SCORE_ROUND_DIGITS = 4
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Create the command line argument parser."""
+    """Создать парсер аргументов командной строки."""
     parser = argparse.ArgumentParser(
         prog="hoarder.py",
         description="ИИ-барахольщик: разбор накопившихся вещей (только предложения, без действий).",
@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def print_kb_summary(kb) -> None:
-    """Print a short summary of the loaded knowledge base."""
+    """Вывести краткую сводку по загруженной базе знаний."""
     print(f"База знаний: {len(kb.cards)} карточек, ловушек: {len(kb.traps)}, "
           f"загрузка {kb.load_sec * 1000:.1f} мс, sha256 {kb.sha256[:12]}…")
     for section in SECTIONS:
@@ -257,7 +257,7 @@ def process_photos(input_dir: Path, kb, config: ConfigManager,
 
 
 def main(argv=None) -> int:
-    """Run the application and return a process exit code."""
+    """Запустить приложение и вернуть код выхода процесса."""
     args = build_parser().parse_args(argv)
     try:
         kb = load_knowledge(Path(args.kb))
@@ -268,7 +268,7 @@ def main(argv=None) -> int:
     if args.check_kb:
         return 0
 
-    print(f"Input folder: {args.input}")
+    print(f"Папка ввода: {args.input}")
     input_dir = Path(args.input)
     if not input_dir.is_dir():
         print(f"Папка ввода не найдена: {args.input}", file=sys.stderr)
