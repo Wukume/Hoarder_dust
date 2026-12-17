@@ -6,7 +6,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from knowledge import KnowledgeBaseError, load_knowledge  # noqa: E402
+from knowledge import (  # noqa: E402
+    HASH_MISMATCH_PREFIX,
+    HASH_SUFFIX,
+    KnowledgeBaseError,
+    load_knowledge,
+)
 
 SAMPLE = Path(__file__).parent / "fixtures" / "knowledge.sample.json"
 
@@ -51,9 +56,9 @@ class LoadKnowledgeTest(unittest.TestCase):
 
     def test_hash_mismatch_warns(self):
         path = write_tmp([{"id": 1, "section": "other", "item": "x", "tags": [], "use": "y"}])
-        Path(str(path) + ".sha256").write_text("0" * 64, encoding="utf-8")
+        Path(str(path) + HASH_SUFFIX).write_text("0" * 64, encoding="utf-8")
         kb = load_knowledge(path)
-        self.assertTrue(any("HASH MISMATCH" in w for w in kb.warnings))
+        self.assertTrue(any(HASH_MISMATCH_PREFIX in w for w in kb.warnings))
 
 
 if __name__ == "__main__":

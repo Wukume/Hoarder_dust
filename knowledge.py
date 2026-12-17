@@ -15,7 +15,10 @@ from typing import List, Optional, Union
 DEFAULT_KB_PATH = Path("data") / "knowledge.json"
 SECTIONS = ("clothes", "tools", "kitchen", "other")
 MIN_CARDS, MAX_CARDS = 60, 100
+MIN_TRAPS, MAX_TRAPS = 3, 4
 MAX_LOAD_SEC = 2.0
+HASH_SUFFIX = ".sha256"
+HASH_MISMATCH_PREFIX = "HASH MISMATCH"
 
 
 class KnowledgeBaseError(Exception):
@@ -138,8 +141,10 @@ def load_knowledge(path: Path = DEFAULT_KB_PATH) -> KnowledgeBase:
     kb = KnowledgeBase(cards=cards, sha256=file_sha256(path), load_sec=load_sec)
     if not MIN_CARDS <= len(cards) <= MAX_CARDS:
         kb.warnings.append(f"ожидалось {MIN_CARDS}-{MAX_CARDS} карточек, найдено {len(cards)}")
-    if not 3 <= len(kb.traps) <= 4:
-        kb.warnings.append(f"ожидалось 3-4 карточки-ловушки, найдено {len(kb.traps)}")
+    if not MIN_TRAPS <= len(kb.traps) <= MAX_TRAPS:
+        kb.warnings.append(
+            f"ожидалось {MIN_TRAPS}-{MAX_TRAPS} карточки-ловушки, найдено {len(kb.traps)}"
+        )
     if load_sec > MAX_LOAD_SEC:
         kb.warnings.append(f"медленная загрузка: {load_sec:.2f} с (лимит {MAX_LOAD_SEC} с)")
     kb.warnings.extend(check_hash(path, kb.sha256))
@@ -152,12 +157,12 @@ def check_hash(path: Path, actual: Optional[str] = None) -> List[str]:
     Эталонный файл создаётся один раз после копирования базы преподавателя
     в репозиторий (см. README). Возвращает список предупреждений.
     """
-    ref_file = Path(str(path) + ".sha256")
+    ref_file = Path(str(path) + HASH_SUFFIX)
     if not ref_file.is_file():
         return [f"нет эталонного файла хеша {ref_file.name}: целостность не проверена"]
     expected = ref_file.read_text(encoding="utf-8").split()[0].lower()
     actual = actual or file_sha256(path)
     if expected != actual:
-        return [f"HASH MISMATCH: файл {Path(path).name} изменён "
+        return [f"{HASH_MISMATCH_PREFIX}: файл {Path(path).name} изменён "
                 f"(ожидалось {expected[:12]}…, получено {actual[:12]}…)"]
     return []
