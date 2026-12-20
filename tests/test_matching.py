@@ -68,8 +68,49 @@ class MatchingTest(unittest.TestCase):
         self.assertTrue(tokens_match("гвозди", "гвоздей"))
         self.assertTrue(tokens_match("банка", "банки"))
         self.assertTrue(tokens_match("отвертка", "отвёртка"))
+        self.assertTrue(tokens_match("старая", "старые"))
+        self.assertTrue(tokens_match("футболки", "футболка"))
+        self.assertTrue(tokens_match("газета", "газеты"))
         self.assertFalse(tokens_match("кот", "кит"))
+        self.assertFalse(tokens_match("стол", "стул"))
         self.assertEqual(normalize_name("  Старая Футболка! "), "старая футболка")
+
+    def test_natural_phrases_with_extra_words_find_cards(self):
+        cases = {
+            "отвертка крестовая": 21,
+            "старая газета": 62,
+            "футболки старые": 1,
+            "старый синий свитер": 4,
+            "стеклянная бутылка": 57,
+            "пластиковая бутылка": 47,
+            "бумажные пакеты": 52,
+            "картонные коробки": 61,
+            "жестяная коробка": 54,
+            "гвозди": 22,
+            "гвоздей": 22,
+            "полотенца": 7,
+            "шарфы": 8,
+        }
+        for item, card_id in cases.items():
+            with self.subTest(item=item):
+                result = match_item(item, self.kb, self.cfg)
+                self.assertEqual(result.source, "base")
+                self.assertEqual(result.card_id, card_id)
+                self.assertTrue(result.has_application)
+
+    def test_different_qualifiers_stay_unknown(self):
+        for item in ("новая футболка", "новый телефон", "деревянная доска", "непонятная штуковина"):
+            with self.subTest(item=item):
+                result = match_item(item, self.kb, self.cfg)
+                self.assertEqual(result.source, "unknown_fallback")
+                self.assertIsNone(result.use)
+                self.assertIsNone(result.alt)
+
+    def test_stop_words_only_query_is_unknown(self):
+        result = match_item("для", self.kb, self.cfg)
+        self.assertEqual(result.source, "unknown_fallback")
+        self.assertEqual(result.score, 0.0)
+        self.assertEqual(result.reason, "пустое название")
 
     def test_matched_cards_carry_category_section(self):
         self.assertEqual(match_item("отвёртка", self.kb, self.cfg).section, "tools")
