@@ -14,11 +14,14 @@ from typing import List, Optional, Union
 
 DEFAULT_KB_PATH = Path("data") / "knowledge.json"
 SECTIONS = ("clothes", "tools", "kitchen", "other")
+CARD_REQUIRED_FIELDS = ("id", "section", "item", "tags", "use")
 MIN_CARDS, MAX_CARDS = 60, 100
 MIN_TRAPS, MAX_TRAPS = 3, 4
 MAX_LOAD_SEC = 2.0
 HASH_SUFFIX = ".sha256"
 HASH_MISMATCH_PREFIX = "HASH MISMATCH"
+HASH_HEX_LENGTH = 64
+READ_ENCODING = "utf-8-sig"
 
 
 class KnowledgeBaseError(Exception):
@@ -79,13 +82,21 @@ def parse_card(raw: dict, index: int = 0) -> Card:
     where = f"карточка #{index + 1}"
     if not isinstance(raw, dict):
         raise KnowledgeBaseError(f"{where}: ожидался объект, получено {type(raw).__name__}")
-    missing = [k for k in ("id", "section", "item", "tags", "use") if k not in raw]
+    missing = [name for name in CARD_REQUIRED_FIELDS if name not in raw]
     if missing:
         raise KnowledgeBaseError(f"{where}: отсутствуют поля {missing}")
-    where = f"карточка id={raw['id']!r}"
-    if raw["section"] not in SECTIONS:
+    card_id = raw["id"]
+    if (
+        isinstance(card_id, bool)
+        or not isinstance(card_id, (int, str))
+        or (isinstance(card_id, str) and not card_id.strip())
+    ):
+        raise KnowledgeBaseError(f"{where}: id должен быть целым числом или непустой строкой")
+    where = f"карточка id={card_id!r}"
+    section = raw["section"]
+    if not isinstance(section, str) or section not in SECTIONS:
         raise KnowledgeBaseError(
-            f"{where}: неизвестный раздел {raw['section']!r}, ожидается один из {SECTIONS}"
+            f"{where}: неизвестный раздел {section!r}, ожидается один из {SECTIONS}"
         )
     if not isinstance(raw["item"], str) or not raw["item"].strip():
         raise KnowledgeBaseError(f"{where}: пустое название item")
@@ -95,18 +106,25 @@ def parse_card(raw: dict, index: int = 0) -> Card:
     use = raw["use"] if raw["use"] is not None else ""
     if not isinstance(use, str):
         raise KnowledgeBaseError(f"{where}: use должен быть строкой")
-    trap = bool(raw.get("trap", False))
+    trap = raw.get("trap", False)
+    if not isinstance(trap, bool):
+        raise KnowledgeBaseError(f"{where}: поле trap должно быть логическим значением true/false")
+    alt = raw.get("alt")
+    if alt is not None:
+        if not isinstance(alt, str):
+            raise KnowledgeBaseError(f"{where}: поле alt должно быть строкой или null")
+        alt = alt.strip() or None
     if trap and use.strip():
         raise KnowledgeBaseError(f"{where}: у карточки-ловушки поле use должно быть пустым")
     if not trap and not use.strip():
         raise KnowledgeBaseError(f"{where}: у обычной карточки пустое поле use")
     return Card(
-        id=raw["id"],
-        section=raw["section"],
+        id=card_id,
+        section=section,
         item=raw["item"].strip(),
         tags=tuple(t.strip().lower() for t in tags if t.strip()),
         use=use.strip(),
-        alt=raw.get("alt"),
+        alt=alt,
         trap=trap,
     )
 
@@ -123,7 +141,7 @@ def load_knowledge(path: Path = DEFAULT_KB_PATH) -> KnowledgeBase:
         raise KnowledgeBaseError(f"база знаний не найдена: {path}")
     started = time.perf_counter()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding=READ_ENCODING))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise KnowledgeBaseError(f"{path}: некорректный JSON ({exc})") from exc
     if isinstance(data, dict):
@@ -137,17 +155,19 @@ def load_knowledge(path: Path = DEFAULT_KB_PATH) -> KnowledgeBase:
     if duplicates:
         raise KnowledgeBaseError(f"дублирующиеся id карточек: {duplicates}")
 
-    load_sec = time.perf_counter() - started
-    kb = KnowledgeBase(cards=cards, sha256=file_sha256(path), load_sec=load_sec)
+    digest = file_sha256(path)
+    kb = KnowledgeBase(cards=cards, sha256=digest, load_sec=0.0)
     if not MIN_CARDS <= len(cards) <= MAX_CARDS:
         kb.warnings.append(f"ожидалось {MIN_CARDS}-{MAX_CARDS} карточек, найдено {len(cards)}")
     if not MIN_TRAPS <= len(kb.traps) <= MAX_TRAPS:
         kb.warnings.append(
             f"ожидалось {MIN_TRAPS}-{MAX_TRAPS} карточки-ловушки, найдено {len(kb.traps)}"
         )
+    kb.warnings.extend(check_hash(path, digest))
+    load_sec = time.perf_counter() - started
+    kb.load_sec = load_sec
     if load_sec > MAX_LOAD_SEC:
         kb.warnings.append(f"медленная загрузка: {load_sec:.2f} с (лимит {MAX_LOAD_SEC} с)")
-    kb.warnings.extend(check_hash(path, kb.sha256))
     return kb
 
 
@@ -160,7 +180,16 @@ def check_hash(path: Path, actual: Optional[str] = None) -> List[str]:
     ref_file = Path(str(path) + HASH_SUFFIX)
     if not ref_file.is_file():
         return [f"нет эталонного файла хеша {ref_file.name}: целостность не проверена"]
-    expected = ref_file.read_text(encoding="utf-8").split()[0].lower()
+    try:
+        content = ref_file.read_text(encoding=READ_ENCODING)
+    except (OSError, UnicodeDecodeError):
+        return [f"не удалось прочитать эталонный файл хеша {ref_file.name}: целостность не проверена"]
+    parts = content.split()
+    if not parts:
+        return [f"эталонный файл хеша {ref_file.name} пуст: целостность не проверена"]
+    expected = parts[0].lower()
+    if len(expected) != HASH_HEX_LENGTH or any(ch not in "0123456789abcdef" for ch in expected):
+        return [f"некорректный формат эталонного хеша в {ref_file.name}: целостность не проверена"]
     actual = actual or file_sha256(path)
     if expected != actual:
         return [f"{HASH_MISMATCH_PREFIX}: файл {Path(path).name} изменён "

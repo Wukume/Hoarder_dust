@@ -220,6 +220,27 @@ class EndToEndTest(unittest.TestCase):
         alarm = [r for r in records if r.get("item") == "сломанный будильник"][0]
         self.assertEqual(alarm["category"], "kitchen")
 
+    def test_check_kb_returns_error_on_hash_mismatch(self):
+        kb_path = self.work / "kb_bad_hash.json"
+        kb_path.write_text(
+            json.dumps([{"id": 1, "section": "other", "item": "x", "tags": [], "use": "y"}],
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+        Path(str(kb_path) + ".sha256").write_text("0" * 64, encoding="utf-8")
+        stdout = io.StringIO()
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(self.work)
+            with mock.patch.object(hoarder, "load_env_file", return_value=None):
+                with mock.patch.dict(os.environ, {"PATH": os.environ.get("PATH", "")}, clear=True):
+                    with contextlib.redirect_stdout(stdout):
+                        code = hoarder.main(["--check-kb", "--kb", str(kb_path)])
+        finally:
+            os.chdir(old_cwd)
+        self.assertEqual(code, 1)
+        self.assertIn("HASH MISMATCH", stdout.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

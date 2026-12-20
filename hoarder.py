@@ -266,7 +266,7 @@ def main(argv=None) -> int:
         return 1
     print_kb_summary(kb)
     if args.check_kb:
-        return 0
+        return 1 if kb.warnings else 0
 
     print(f"Папка ввода: {args.input}")
     input_dir = Path(args.input)
