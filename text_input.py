@@ -10,18 +10,18 @@ import re
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
 
+TEXT_FILE_SUFFIX = ".txt"
+_KEY_TOKEN_RE = re.compile(r"[а-яёa-z0-9]+")
+
 
 def normalize_text(text: str) -> str:
-    """Нормализация названия вещи: нижний регистр, удаление спецсимволов."""
+    """Нормализовать название: нижний регистр, обрезка пунктуации по краям и лишних пробелов."""
     text = text.strip().lower()
     # Удаляем лишние пробелы и знаки препинания по краям
     text = re.sub(r"^[^\w\s]+|[^\w\s]+$", "", text)
     # Заменяем множественные пробелы на один
     text = re.sub(r"\s+", " ", text)
     return text.strip()
-
-
-_KEY_TOKEN_RE = re.compile(r"[а-яёa-z0-9]+")
 
 
 def canonical_key(text: str) -> str:
@@ -36,22 +36,22 @@ def canonical_key(text: str) -> str:
 
 def group_items(items: Iterable[str]) -> Dict[str, List[int]]:
     """Сгруппировать все вещи по каноническому ключу, включая уникальные."""
-    normalized_map: Dict[str, List[int]] = {}
+    grouped: Dict[str, List[int]] = {}
     for idx, item in enumerate(items):
-        norm_item = canonical_key(str(item))
-        if not norm_item:
+        key = canonical_key(str(item))
+        if not key:
             continue
-        normalized_map.setdefault(norm_item, []).append(idx)
-    return normalized_map
+        grouped.setdefault(key, []).append(idx)
+    return grouped
 
 
 def group_duplicates(items: Iterable[str]) -> Dict[str, List[int]]:
     """
     Группирует одинаковые вещи по индексам их появления в списке.
-    Возвращает словарь: нормализованное название -> список индексов дублей.
+    Возвращает словарь: канонический ключ -> список индексов дублей.
     В результат попадают только группы, где есть повторения.
     """
-    return {name: positions for name, positions in group_items(items).items() if len(positions) > 1}
+    return {key: positions for key, positions in group_items(items).items() if len(positions) > 1}
 
 
 def read_items_file(path: Path) -> List[str]:
@@ -73,7 +73,7 @@ def find_text_files(input_dir: Path) -> List[Path]:
         return []
     return sorted(
         p for p in directory.iterdir()
-        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() == ".txt"
+        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() == TEXT_FILE_SUFFIX
     )
 
 
