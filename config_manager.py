@@ -45,7 +45,7 @@ class ConfigManager:
         """Загрузить конфигурацию из JSON или откатиться на встроенные значения."""
         self._config = self._defaults()
         try:
-            with open(self.config_path, encoding="utf-8") as f:
+            with open(self.config_path, encoding="utf-8-sig") as f:
                 user_config = json.load(f)
             if isinstance(user_config, dict):
                 self._config.update(user_config)
@@ -59,7 +59,7 @@ class ConfigManager:
                 f"Файл конфигурации {self.config_path} не найден. "
                 "Используется конфигурация по умолчанию."
             )
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             print(
                 f"Ошибка чтения JSON в {self.config_path}. "
                 "Используется конфигурация по умолчанию."
@@ -122,6 +122,8 @@ class ConfigManager:
     def get_sections(self) -> Tuple[str, ...]:
         """Вернуть разделы из конфигурации кортежем строк."""
         sections = self.get("sections", DEFAULTS["sections"])
-        if isinstance(sections, (list, tuple)) and all(isinstance(s, str) for s in sections):
-            return tuple(sections)
+        if isinstance(sections, (list, tuple)):
+            cleaned = tuple(s.strip() for s in sections if isinstance(s, str) and s.strip())
+            if cleaned and len(cleaned) == len(sections):
+                return cleaned
         return DEFAULT_SECTIONS
