@@ -198,6 +198,20 @@ class EndToEndTest(unittest.TestCase):
         records = self.read_log()
         self.assertFalse([r for r in records if r.get("kind") == "photo_clarification"])
 
+    def test_model_disabled_in_config_falls_back_to_text(self):
+        config_path = self.work / "config.json"
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        cfg["ai_model"] = ""
+        config_path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        (self.input / "photo_1.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("Итого по тексту: найдено применений — 5, ответов «не знаю» — 3", out)
+        self.assertIn("пропущено — модель не настроена (ai_model пуст)", out)
+        records = self.read_log()
+        self.assertEqual(len([r for r in records if r.get("kind") == "match"]), 8)
+        self.assertFalse([r for r in records if r.get("kind") == "text_categories"])
+
     def test_text_categories_from_model_are_printed_and_logged(self):
         predicted = {
             "отвёртка": "tools",
