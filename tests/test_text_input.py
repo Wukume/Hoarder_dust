@@ -74,6 +74,39 @@ class TextInputTest(unittest.TestCase):
             self.assertEqual(items, ["отвёртка", "банка"])
             self.assertEqual(read_files, files)
 
+    def test_group_items_skips_empty_and_punctuation_only(self):
+        items = ["", "   ", "!!!", "отвёртка", "Отвёртка"]
+        self.assertEqual(group_items(items), {"отвёртка": [3, 4]})
+        self.assertEqual(group_duplicates(items), {"отвёртка": [3, 4]})
+
+    def test_duplicates_across_multiple_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "b.txt").write_text("Кружка белая\n", encoding="utf-8")
+            (folder / "a.txt").write_text("Белая кружка\nотвёртка\n", encoding="utf-8")
+            items, files = read_items_from_directory(folder)
+            self.assertEqual([p.name for p in files], ["a.txt", "b.txt"])
+            self.assertEqual(items, ["Белая кружка", "отвёртка", "Кружка белая"])
+            self.assertEqual(group_duplicates(items), {"белая кружка": [0, 2]})
+
+    def test_find_text_files_accepts_uppercase_extension(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "LIST.TXT").write_text("отвёртка\n", encoding="utf-8")
+            (folder / "notes.md").write_text("не список\n", encoding="utf-8")
+            self.assertEqual([p.name for p in find_text_files(folder)], ["LIST.TXT"])
+
+    def test_canonical_key_handles_numbers_punctuation_and_hyphen(self):
+        self.assertEqual(canonical_key("Чайник 2 л"), canonical_key("2 л, чайник!"))
+        self.assertEqual(canonical_key("тёмно-синий"), canonical_key("синий тёмно"))
+
+    def test_group_duplicates_does_not_merge_similar_reordered_items(self):
+        items = ["Кружка белая", "Белая кружка", "Кружка синяя", "Синяя кружка"]
+        self.assertEqual(
+            group_duplicates(items),
+            {"белая кружка": [0, 1], "кружка синяя": [2, 3]},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -97,6 +97,7 @@ python hoarder.py --check-kb
 | `tests/` | unit- и end-to-end тесты (`python -m unittest discover -s tests -v`) |
 | `certs/russian_trusted_root_ca.pem` | публичный корневой сертификат для HTTPS GigaChat |
 | `docs/day2-changes.md` | описание доработок загрузчика базы знаний (день 2) |
+| `docs/day3-changes.md` | описание доработок текстового ввода и дубликатов (день 3) |
 | `docs/day5-6-changes.md` | подробное описание изменений дней 5–6 |
 | `output/` | результаты запуска, в том числе `ai_log.jsonl` |
 

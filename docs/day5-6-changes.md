@@ -163,7 +163,7 @@ base | unknown_fallback» и отсутствие выдуманных прим�
 ## Проверки
 
 ```bash
-python -m unittest discover -s tests -v         # 75 тестов, OK
+python -m unittest discover -s tests -v         # 80 тестов, OK
 python hoarder.py --check-kb                    # база и хеш в порядке
 python hoarder.py --input ./test_input           # полный разбор
 ```
